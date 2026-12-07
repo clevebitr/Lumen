@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 )
 
@@ -227,6 +228,23 @@ func (r *Root) RemoveAll(name string) error {
 	}
 
 	return nil
+}
+
+// ReadDir 返回目录项，按文件名升序排列。
+func (r *Root) ReadDir(name string) ([]fs.DirEntry, error) {
+	f, err := r.root.Open(name)
+	if err != nil {
+		return nil, fmt.Errorf("filesystem: 打开目录 %q 失败: %w", name, err)
+	}
+	defer f.Close()
+
+	entries, err := f.ReadDir(-1)
+	if err != nil {
+		return nil, fmt.Errorf("filesystem: 读取目录 %q 失败: %w", name, err)
+	}
+	sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
+
+	return entries, nil
 }
 
 // Rename 重命名路径，新旧路径均须位于根目录内。

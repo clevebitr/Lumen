@@ -367,3 +367,35 @@ func TestCloseReleasesHandle(t *testing.T) {
 		t.Fatalf("Close 失败: %v", err)
 	}
 }
+
+func TestReadDirSortedByName(t *testing.T) {
+	r := newTestRoot(t)
+
+	for _, name := range []string{"c.txt", "a.txt", "b.txt"} {
+		if err := r.AtomicWrite(filepath.Join(filesystem.DirTemp, name), []byte("x")); err != nil {
+			t.Fatalf("AtomicWrite 失败: %v", err)
+		}
+	}
+
+	entries, err := r.ReadDir(filesystem.DirTemp)
+	if err != nil {
+		t.Fatalf("ReadDir 失败: %v", err)
+	}
+
+	got := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		got = append(got, entry.Name())
+	}
+	want := []string{"a.txt", "b.txt", "c.txt"}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("ReadDir = %v，期望按名称升序 %v", got, want)
+	}
+}
+
+func TestReadDirMissing(t *testing.T) {
+	r := newTestRoot(t)
+
+	if _, err := r.ReadDir("absent"); err == nil {
+		t.Fatal("读取不存在的目录应返回错误")
+	}
+}
