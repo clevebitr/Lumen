@@ -1,4 +1,4 @@
-package filesystem
+package filesystem_test
 
 import (
 	"errors"
@@ -7,12 +7,14 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"org.dpdns.clevebitr/lumen/shared/filesystem"
 )
 
-func newTestRoot(t *testing.T) *Root {
+func newTestRoot(t *testing.T) *filesystem.Root {
 	t.Helper()
 
-	r, err := New(t.TempDir())
+	r, err := filesystem.New(t.TempDir())
 	if err != nil {
 		t.Fatalf("New 失败: %v", err)
 	}
@@ -22,13 +24,13 @@ func newTestRoot(t *testing.T) *Root {
 }
 
 func TestNewRejectsRelative(t *testing.T) {
-	if _, err := New("relative/dir"); err == nil {
+	if _, err := filesystem.New("relative/dir"); err == nil {
 		t.Fatal("相对路径应被拒绝")
 	}
 }
 
 func TestNewRejectsEmpty(t *testing.T) {
-	if _, err := New(""); err == nil {
+	if _, err := filesystem.New(""); err == nil {
 		t.Fatal("空路径应被拒绝")
 	}
 }
@@ -36,9 +38,20 @@ func TestNewRejectsEmpty(t *testing.T) {
 func TestNewCreatesLayout(t *testing.T) {
 	r := newTestRoot(t)
 
-	for _, dir := range layout {
-		if _, err := r.Stat(dir); err != nil {
+	dirs := []string{
+		filesystem.DirRules,
+		filesystem.DirTemp,
+		filesystem.DirLog,
+		filesystem.DirDB,
+	}
+	for _, dir := range dirs {
+		info, err := r.Stat(dir)
+		if err != nil {
 			t.Errorf("标准子目录 %q 未建立: %v", dir, err)
+			continue
+		}
+		if !info.IsDir() {
+			t.Errorf("%q 应为目录", dir)
 		}
 	}
 }
@@ -46,7 +59,7 @@ func TestNewCreatesLayout(t *testing.T) {
 func TestNameMatchesInjectedRoot(t *testing.T) {
 	root := t.TempDir()
 
-	r, err := New(root)
+	r, err := filesystem.New(root)
 	if err != nil {
 		t.Fatalf("New 失败: %v", err)
 	}
@@ -60,8 +73,8 @@ func TestNameMatchesInjectedRoot(t *testing.T) {
 func TestPathIsDisplayOnly(t *testing.T) {
 	r := newTestRoot(t)
 
-	got := r.Path(DirRules, "site", "a.js")
-	want := filepath.Join(r.Name(), DirRules, "site", "a.js")
+	got := r.Path(filesystem.DirRules, "site", "a.js")
+	want := filepath.Join(r.Name(), filesystem.DirRules, "site", "a.js")
 	if got != want {
 		t.Fatalf("Path = %q，期望 %q", got, want)
 	}
@@ -84,6 +97,7 @@ func TestMethodsRejectEscape(t *testing.T) {
 		{"atomic", func(name string) error { return r.AtomicWrite(name, []byte("x")) }},
 		{"stat", func(name string) error { _, err := r.Stat(name); return err }},
 		{"remove", r.RemoveAll},
+		{"rename", func(name string) error { return r.Rename("a", name) }},
 	}
 
 	for _, c := range cases {
@@ -104,7 +118,6 @@ func TestRemoveAllSkipsEscapeCheckOnMissing(t *testing.T) {
 	}
 	t.Cleanup(func() { os.Remove(outside) })
 
-	// 首段不存在时返回 nil，但外部文件不受影响。
 	if err := r.RemoveAll("nope/../" + filepath.Base(outside)); err != nil {
 		t.Logf("首段不存在时返回 %v", err)
 	}
@@ -116,7 +129,8 @@ func TestRemoveAllSkipsEscapeCheckOnMissing(t *testing.T) {
 func TestMethodsRejectAbsolutePath(t *testing.T) {
 	r := newTestRoot(t)
 
-	if err := r.WriteFile(filepath.Join(string(filepath.Separator), "tmp", "lumen-abs"), []byte("x"), 0o644); err == nil {
+	name := filepath.Join(string(filepath.Separator), "tmp", "lumen-abs")
+	if err := r.WriteFile(name, []byte("x"), 0o644); err == nil {
 		t.Fatal("绝对路径应被拒绝")
 	}
 }
@@ -125,12 +139,12 @@ func TestMethodsRejectSymlinkEscape(t *testing.T) {
 	r := newTestRoot(t)
 
 	outside := t.TempDir()
-	link := filepath.Join(r.Name(), DirRules, "link")
+	link := filepath.Join(r.Name(), filesystem.DirRules, "link")
 	if err := os.Symlink(outside, link); err != nil {
 		t.Skipf("当前环境不支持符号链接: %v", err)
 	}
 
-	if err := r.WriteFile(filepath.Join(DirRules, "link", "escaped.txt"), []byte("x"), 0o644); err == nil {
+	if err := r.WriteFile(filepath.Join(filesystem.DirRules, "link", "escaped.txt"), []byte("x"), 0o644); err == nil {
 		t.Fatal("经由符号链接写到根目录外应被拒绝")
 	}
 	if _, err := os.Stat(filepath.Join(outside, "escaped.txt")); !errors.Is(err, fs.ErrNotExist) {
@@ -141,7 +155,7 @@ func TestMethodsRejectSymlinkEscape(t *testing.T) {
 func TestAtomicWriteAndRead(t *testing.T) {
 	r := newTestRoot(t)
 
-	name := filepath.Join(DirTemp, "nested", "payload.txt")
+	name := filepath.Join(filesystem.DirTemp, "nested", "payload.txt")
 	if err := r.AtomicWrite(name, []byte("first")); err != nil {
 		t.Fatalf("AtomicWrite 失败: %v", err)
 	}
@@ -158,7 +172,7 @@ func TestAtomicWriteAndRead(t *testing.T) {
 func TestAtomicWriteReplacesLongerContent(t *testing.T) {
 	r := newTestRoot(t)
 
-	name := filepath.Join(DirTemp, "payload.txt")
+	name := filepath.Join(filesystem.DirTemp, "payload.txt")
 	if err := r.AtomicWrite(name, []byte("0123456789")); err != nil {
 		t.Fatalf("首次写入失败: %v", err)
 	}
@@ -178,11 +192,11 @@ func TestAtomicWriteReplacesLongerContent(t *testing.T) {
 func TestAtomicWriteLeavesNoTempFile(t *testing.T) {
 	r := newTestRoot(t)
 
-	if err := r.AtomicWrite(filepath.Join(DirTemp, "payload.txt"), []byte("x")); err != nil {
+	if err := r.AtomicWrite(filepath.Join(filesystem.DirTemp, "payload.txt"), []byte("x")); err != nil {
 		t.Fatalf("AtomicWrite 失败: %v", err)
 	}
 
-	entries, err := os.ReadDir(filepath.Join(r.Name(), DirTemp))
+	entries, err := os.ReadDir(filepath.Join(r.Name(), filesystem.DirTemp))
 	if err != nil {
 		t.Fatalf("读取目录失败: %v", err)
 	}
@@ -196,7 +210,7 @@ func TestAtomicWriteLeavesNoTempFile(t *testing.T) {
 func TestReadFileMissing(t *testing.T) {
 	r := newTestRoot(t)
 
-	if _, err := r.ReadFile(filepath.Join(DirRules, "absent.js")); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := r.ReadFile(filepath.Join(filesystem.DirRules, "absent.js")); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("应返回不存在错误，得到 %v", err)
 	}
 }
@@ -204,13 +218,13 @@ func TestReadFileMissing(t *testing.T) {
 func TestSubScopesRoot(t *testing.T) {
 	r := newTestRoot(t)
 
-	sub, err := r.Sub(DirDB)
+	sub, err := r.Sub(filesystem.DirDB)
 	if err != nil {
 		t.Fatalf("Sub 失败: %v", err)
 	}
 	defer sub.Close()
 
-	want := filepath.Join(r.Name(), DirDB)
+	want := filepath.Join(r.Name(), filesystem.DirDB)
 	if sub.Name() != want {
 		t.Fatalf("子视图名 = %q，期望 %q", sub.Name(), want)
 	}
@@ -230,7 +244,7 @@ func TestSubScopesRoot(t *testing.T) {
 func TestMkdirTempReturnsRelativePath(t *testing.T) {
 	r := newTestRoot(t)
 
-	rel, err := r.MkdirTemp(DirTemp, "stage-*")
+	rel, err := r.MkdirTemp(filesystem.DirTemp, "stage-*")
 	if err != nil {
 		t.Fatalf("MkdirTemp 失败: %v", err)
 	}
@@ -257,7 +271,7 @@ func TestRemoveAllRejectsRoot(t *testing.T) {
 func TestRemoveAllRemovesTree(t *testing.T) {
 	r := newTestRoot(t)
 
-	target := filepath.Join(DirRules, "site")
+	target := filepath.Join(filesystem.DirRules, "site")
 	if err := r.AtomicWrite(filepath.Join(target, "a.js"), []byte("x")); err != nil {
 		t.Fatalf("AtomicWrite 失败: %v", err)
 	}
@@ -273,7 +287,7 @@ func TestRemoveAllRemovesTree(t *testing.T) {
 func TestWriteFileCreatesParents(t *testing.T) {
 	r := newTestRoot(t)
 
-	name := filepath.Join(DirDB, "deep", "nested", "settings.json")
+	name := filepath.Join(filesystem.DirDB, "deep", "nested", "settings.json")
 	if err := r.WriteFile(name, []byte(`{"a":1}`), 0o644); err != nil {
 		t.Fatalf("WriteFile 失败: %v", err)
 	}
@@ -290,7 +304,7 @@ func TestWriteFileCreatesParents(t *testing.T) {
 func TestOpenFileAppends(t *testing.T) {
 	r := newTestRoot(t)
 
-	name := filepath.Join(DirLog, "kernel.log")
+	name := filepath.Join(filesystem.DirLog, "kernel.log")
 	for _, line := range []string{"first\n", "second\n"} {
 		f, err := r.OpenFile(name, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 		if err != nil {
@@ -317,11 +331,12 @@ func TestOpenFileAppends(t *testing.T) {
 func TestMkdirAllCreatesNested(t *testing.T) {
 	r := newTestRoot(t)
 
-	if err := r.MkdirAll(filepath.Join(DirRules, "a", "b"), 0o755); err != nil {
+	name := filepath.Join(filesystem.DirRules, "a", "b")
+	if err := r.MkdirAll(name, 0o755); err != nil {
 		t.Fatalf("MkdirAll 失败: %v", err)
 	}
 
-	info, err := r.Stat(filepath.Join(DirRules, "a", "b"))
+	info, err := r.Stat(name)
 	if err != nil {
 		t.Fatalf("Stat 失败: %v", err)
 	}
@@ -330,31 +345,25 @@ func TestMkdirAllCreatesNested(t *testing.T) {
 	}
 }
 
+func TestRenameWithinRoot(t *testing.T) {
+	r := newTestRoot(t)
+
+	if err := r.AtomicWrite(filepath.Join(filesystem.DirTemp, "a.txt"), []byte("x")); err != nil {
+		t.Fatalf("AtomicWrite 失败: %v", err)
+	}
+	if err := r.Rename(filepath.Join(filesystem.DirTemp, "a.txt"), filepath.Join(filesystem.DirTemp, "b.txt")); err != nil {
+		t.Fatalf("Rename 失败: %v", err)
+	}
+
+	if _, err := r.Stat(filepath.Join(filesystem.DirTemp, "b.txt")); err != nil {
+		t.Fatalf("新路径应存在: %v", err)
+	}
+}
+
 func TestCloseReleasesHandle(t *testing.T) {
 	r := newTestRoot(t)
 
 	if err := r.Close(); err != nil {
 		t.Fatalf("Close 失败: %v", err)
-	}
-	if err := r.Close(); err == nil {
-		t.Log("重复关闭未报错，交由运行时判定")
-	}
-}
-
-func TestRenameWithinRoot(t *testing.T) {
-	r := newTestRoot(t)
-
-	if err := r.AtomicWrite(filepath.Join(DirTemp, "a.txt"), []byte("x")); err != nil {
-		t.Fatalf("AtomicWrite 失败: %v", err)
-	}
-	if err := r.Rename(filepath.Join(DirTemp, "a.txt"), filepath.Join(DirTemp, "b.txt")); err != nil {
-		t.Fatalf("Rename 失败: %v", err)
-	}
-
-	if _, err := r.Stat(filepath.Join(DirTemp, "b.txt")); err != nil {
-		t.Fatalf("新路径应存在: %v", err)
-	}
-	if err := r.Rename(filepath.Join(DirTemp, "b.txt"), "../escaped.txt"); err == nil {
-		t.Fatal("越界重命名应被拒绝")
 	}
 }

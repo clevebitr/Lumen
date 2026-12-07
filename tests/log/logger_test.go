@@ -1,4 +1,4 @@
-package log
+package log_test
 
 import (
 	"encoding/json"
@@ -9,9 +9,10 @@ import (
 	"testing"
 
 	"org.dpdns.clevebitr/lumen/shared/filesystem"
+	"org.dpdns.clevebitr/lumen/shared/log"
 )
 
-func newTestLogger(t *testing.T, opts Options) (*Logger, *filesystem.Root) {
+func newTestLogger(t *testing.T, opts log.Options) (*log.Logger, *filesystem.Root) {
 	t.Helper()
 
 	root, err := filesystem.New(t.TempDir())
@@ -20,9 +21,9 @@ func newTestLogger(t *testing.T, opts Options) (*Logger, *filesystem.Root) {
 	}
 	t.Cleanup(func() { root.Close() })
 
-	l, err := New(root, opts)
+	l, err := log.New(root, opts)
 	if err != nil {
-		t.Fatalf("New 失败: %v", err)
+		t.Fatalf("log.New 失败: %v", err)
 	}
 	t.Cleanup(func() { l.Close() })
 
@@ -32,7 +33,7 @@ func newTestLogger(t *testing.T, opts Options) (*Logger, *filesystem.Root) {
 func readLog(t *testing.T, root *filesystem.Root) string {
 	t.Helper()
 
-	data, err := root.ReadFile(filepath.Join(filesystem.DirLog, DefaultFile))
+	data, err := root.ReadFile(filepath.Join(filesystem.DirLog, log.DefaultFile))
 	if err != nil {
 		t.Fatalf("读取日志失败: %v", err)
 	}
@@ -41,15 +42,15 @@ func readLog(t *testing.T, root *filesystem.Root) string {
 }
 
 func TestNewRejectsNilRoot(t *testing.T) {
-	if _, err := New(nil, Options{}); err == nil {
+	if _, err := log.New(nil, log.Options{}); err == nil {
 		t.Fatal("空根目录应被拒绝")
 	}
 }
 
 func TestFileReceivesJSONLine(t *testing.T) {
-	l, root := newTestLogger(t, Options{})
+	l, root := newTestLogger(t, log.Options{})
 
-	l.Slog().Info("内核启动", "abi", 3)
+	l.Info("内核启动", "abi", 3)
 
 	lines := strings.Split(strings.TrimRight(readLog(t, root), "\n"), "\n")
 	if len(lines) != 1 {
@@ -74,11 +75,11 @@ func TestFileReceivesJSONLine(t *testing.T) {
 }
 
 func TestLevelFiltering(t *testing.T) {
-	l, root := newTestLogger(t, Options{Level: slog.LevelWarn})
+	l, root := newTestLogger(t, log.Options{Level: slog.LevelWarn})
 
-	l.Slog().Debug("不可见")
-	l.Slog().Info("不可见")
-	l.Slog().Warn("可见")
+	l.Debug("不可见")
+	l.Info("不可见")
+	l.Warn("可见")
 
 	content := readLog(t, root)
 	if strings.Contains(content, "不可见") {
@@ -102,8 +103,8 @@ func TestSinkReceivesRenderedLine(t *testing.T) {
 		levels = append(levels, level)
 	}
 
-	l, _ := newTestLogger(t, Options{Sink: sink})
-	l.Slog().Warn("线路失效", "site", "a")
+	l, _ := newTestLogger(t, log.Options{Sink: sink})
+	l.Warn("线路失效", "site", "a")
 
 	if len(lines) != 1 {
 		t.Fatalf("回调应收到 1 条，得到 %d 条", len(lines))
@@ -130,8 +131,8 @@ func TestSinkRespectsLevelAndAttrs(t *testing.T) {
 		lines = append(lines, line)
 	}
 
-	l, _ := newTestLogger(t, Options{Level: slog.LevelWarn, Sink: sink})
-	child := l.Slog().With("site", "a")
+	l, _ := newTestLogger(t, log.Options{Level: slog.LevelWarn, Sink: sink})
+	child := l.With("site", "a")
 
 	child.Debug("不可见")
 	child.Error("可见")
@@ -144,26 +145,18 @@ func TestSinkRespectsLevelAndAttrs(t *testing.T) {
 	}
 }
 
-func TestNormalizeFillsDefaults(t *testing.T) {
-	got := normalize(Options{})
-	if got.MaxSize != DefaultMaxSize || got.Keep != DefaultKeep {
-		t.Fatalf("默认值不符: %+v", got)
-	}
-
-	custom := normalize(Options{MaxSize: 1024, Keep: 1})
-	if custom.MaxSize != 1024 || custom.Keep != 1 {
-		t.Fatalf("显式值被覆盖: %+v", custom)
-	}
-}
-
-func TestCloseThenWriteDoesNotPanic(t *testing.T) {
-	l, _ := newTestLogger(t, Options{})
+func TestCloseThenWriteReopens(t *testing.T) {
+	l, root := newTestLogger(t, log.Options{})
 
 	if err := l.Close(); err != nil {
 		t.Fatalf("Close 失败: %v", err)
 	}
 
-	l.Slog().Info("关闭后写入")
+	l.Info("关闭后写入")
+
+	if !strings.Contains(readLog(t, root), "关闭后写入") {
+		t.Fatal("关闭后写入应重新打开文件")
+	}
 }
 
 func TestMissingFileDirectoryIsCreated(t *testing.T) {
@@ -177,20 +170,20 @@ func TestMissingFileDirectoryIsCreated(t *testing.T) {
 		t.Fatalf("清理日志目录失败: %v", err)
 	}
 
-	l, err := New(root, Options{})
+	l, err := log.New(root, log.Options{})
 	if err != nil {
 		t.Fatalf("New 应在目录缺失时自行建立: %v", err)
 	}
 	defer l.Close()
 
-	l.Slog().Info("写入")
+	l.Info("写入")
 	if !strings.Contains(readLog(t, root), "写入") {
 		t.Fatal("日志未写入")
 	}
 }
 
 func TestLevelMethodsWriteExpectedLevel(t *testing.T) {
-	l, root := newTestLogger(t, Options{})
+	l, root := newTestLogger(t, log.Options{})
 
 	l.Debug("调试")
 	l.Info("信息")
@@ -219,7 +212,7 @@ func TestLevelMethodsWriteExpectedLevel(t *testing.T) {
 }
 
 func TestWithDerivesChildSharingFile(t *testing.T) {
-	l, root := newTestLogger(t, Options{})
+	l, root := newTestLogger(t, log.Options{})
 
 	child := l.With("site", "a")
 	child.Warn("子 logger")
@@ -235,7 +228,7 @@ func TestWithDerivesChildSharingFile(t *testing.T) {
 }
 
 func TestWithGroupNestsAttrs(t *testing.T) {
-	l, root := newTestLogger(t, Options{})
+	l, root := newTestLogger(t, log.Options{})
 
 	l.WithGroup("net").Info("分组", "host", "example")
 
@@ -245,7 +238,7 @@ func TestWithGroupNestsAttrs(t *testing.T) {
 }
 
 func TestEnabledReflectsLevel(t *testing.T) {
-	l, _ := newTestLogger(t, Options{Level: slog.LevelWarn})
+	l, _ := newTestLogger(t, log.Options{Level: slog.LevelWarn})
 
 	if l.Enabled(slog.LevelInfo) {
 		t.Fatal("Info 低于配置级别，Enabled 应为 false")
