@@ -22,6 +22,7 @@ JSON 调用桥接，宿主侧以 JNI 加载内核动态库。
 - 调用契约
 - 规则层
 - 网络
+- 持久化
 - 宿主接入
 - 构建矩阵
 - 与既有性能待办的对应
@@ -59,7 +60,7 @@ core/net/           TLS 指纹客户端、Cookie 会话、条件请求缓存、�
 core/parse/         HTML、JSON、加解密工具
 rules/              TypeScript 站点脚本与 .d.ts 类型声明
 bind/               c-shared 导出层，仅此处启用 cgo
-shared/database/    站点配置与缓存的本地持久化
+shared/database/    bbolt 缓存存储与 JSON 配置快照
 shared/filesystem/  规则缓存与临时文件的路径约定与读写
 shared/log/         分级日志，内核与导出层共用
 shared/crash/       panic 捕获与错误降级
@@ -127,6 +128,26 @@ shared/crash/       panic 捕获与错误降级
 - 同一 key 的并发请求在内核侧合并，失败结果做短时负缓存；
 - 代理、DoH 与超时策略由宿主通过 `init` 传入，规则侧只声明意图。
 
+## 持久化
+
+持久化按数据性质分成两条通道，不合并为单一存储：
+
+| 通道 | 内容 | 载体 | 读取方 |
+| --- | --- | --- | --- |
+| 配置 | 站点表、ext、设置 | `db/*.json`，经原子替换写入 | 内核与宿主 |
+| 缓存 | detail、play、category、条件请求元数据 | `db/kernel.db`（bbolt） | 仅内核 |
+
+配置不以 bbolt 存放，因为宿主启动往往早于内核，跨 JNI 取配置会引入启动顺序依赖；
+缓存需要 TTL 与按容量收缩，bbolt 的单写多读与事务语义契合。两者同处 `db/` 便于整体备份。
+
+bbolt 的默认参数以「小 mmap、硬上限」为原则：`InitialMmapSize` 固定 4 MiB（Windows 会在打开时
+立即将文件扩到这个尺寸），`MaxSize` 设 64 MiB，作为 32 位 Android 地址空间的保险丝；超限时
+写入报错，由上层先收缩再重试。过期与访问时间以 UTC 毫秒编码在值头，访问时间回写节流为
+每键五分钟一次。
+
+平台锁语义不一致：bbolt 在 Android 上以 `fcntl` 记录锁实现，作用域为进程，同进程重复打开
+不会被拦。因此 `database` 内置进程内占位，使三个平台行为一致；跨进程并发仍由 bbolt 自带锁负责。
+
 ## 宿主接入
 
 Android 与桌面均为 JVM，共用一份 `bridge` 实现：
@@ -149,6 +170,9 @@ Android 与桌面均为 JVM，共用一份 `bridge` 实现：
 cgo 仅在 `bind/` 打开，`core/` 全部保持 cgo-free，因此交叉编译在 PC 上不需要额外工具链。
 Termux 仅承担临时验证：`go test ./...` 与 `go run ./cmd/tvmux`，不参与 Android 产物构建，
 因为 NDK 不提供 aarch64 宿主 toolchain。
+
+依赖拉取需显式指定代理，默认代理在部分网络下会超时：
+`go env -w GOPROXY=https://goproxy.cn,direct`。当前外部依赖仅 bbolt 与其依赖 `golang.org/x/sys`。
 
 ## 与既有性能待办的对应
 
