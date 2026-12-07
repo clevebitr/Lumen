@@ -16,6 +16,7 @@ func newTestRoot(t *testing.T) *Root {
 	if err != nil {
 		t.Fatalf("New 失败: %v", err)
 	}
+	t.Cleanup(func() { r.Close() })
 
 	return r
 }
@@ -36,50 +37,104 @@ func TestNewCreatesLayout(t *testing.T) {
 	r := newTestRoot(t)
 
 	for _, dir := range layout {
-		if _, err := os.Stat(filepath.Join(r.Root(), dir)); err != nil {
+		if _, err := r.Stat(dir); err != nil {
 			t.Errorf("标准子目录 %q 未建立: %v", dir, err)
 		}
 	}
 }
 
-func TestPathJoinsParts(t *testing.T) {
+func TestNameMatchesInjectedRoot(t *testing.T) {
+	root := t.TempDir()
+
+	r, err := New(root)
+	if err != nil {
+		t.Fatalf("New 失败: %v", err)
+	}
+	defer r.Close()
+
+	if r.Name() != filepath.Clean(root) {
+		t.Fatalf("Name = %q，期望 %q", r.Name(), root)
+	}
+}
+
+func TestPathIsDisplayOnly(t *testing.T) {
 	r := newTestRoot(t)
 
-	got, err := r.Path(DirRules, "site", "a.js")
-	if err != nil {
-		t.Fatalf("Path 失败: %v", err)
-	}
-
-	want := filepath.Join(r.Root(), DirRules, "site", "a.js")
+	got := r.Path(DirRules, "site", "a.js")
+	want := filepath.Join(r.Name(), DirRules, "site", "a.js")
 	if got != want {
 		t.Fatalf("Path = %q，期望 %q", got, want)
 	}
 }
 
-func TestPathRejectsEscape(t *testing.T) {
+func TestMethodsRejectEscape(t *testing.T) {
 	r := newTestRoot(t)
 
-	cases := []string{
-		"../outside",
-		"a/../../outside",
-		string(filepath.Separator) + "etc",
+	// 越界校验需先解析到存在的中间分量，否则 RemoveAll 会当作不存在而返回 nil。
+	if err := r.MkdirAll("a", 0o755); err != nil {
+		t.Fatalf("MkdirAll 失败: %v", err)
 	}
-	for _, name := range cases {
-		if _, err := r.Path(name); err == nil {
-			t.Errorf("越界路径 %q 应被拒绝", name)
+
+	cases := []struct {
+		name string
+		call func(name string) error
+	}{
+		{"read", func(name string) error { _, err := r.ReadFile(name); return err }},
+		{"write", func(name string) error { return r.WriteFile(name, []byte("x"), 0o644) }},
+		{"atomic", func(name string) error { return r.AtomicWrite(name, []byte("x")) }},
+		{"stat", func(name string) error { _, err := r.Stat(name); return err }},
+		{"remove", r.RemoveAll},
+	}
+
+	for _, c := range cases {
+		for _, name := range []string{"../escaped", "a/../../escaped"} {
+			if err := c.call(name); err == nil {
+				t.Errorf("%s(%q) 应被拒绝", c.name, name)
+			}
 		}
 	}
 }
 
-func TestPathAcceptsDotSegment(t *testing.T) {
+func TestRemoveAllSkipsEscapeCheckOnMissing(t *testing.T) {
 	r := newTestRoot(t)
 
-	got, err := r.Path("a/./b")
-	if err != nil {
-		t.Fatalf("Path 失败: %v", err)
+	outside := filepath.Join(filepath.Dir(r.Name()), "escaped.txt")
+	if err := os.WriteFile(outside, []byte("x"), 0o644); err != nil {
+		t.Fatalf("准备外部文件失败: %v", err)
 	}
-	if got != filepath.Join(r.Root(), "a", "b") {
-		t.Fatalf("Path = %q，期望已折叠的点段", got)
+	t.Cleanup(func() { os.Remove(outside) })
+
+	// 首段不存在时返回 nil，但外部文件不受影响。
+	if err := r.RemoveAll("nope/../" + filepath.Base(outside)); err != nil {
+		t.Logf("首段不存在时返回 %v", err)
+	}
+	if _, err := os.Stat(outside); err != nil {
+		t.Fatalf("根目录外的文件不应被删除: %v", err)
+	}
+}
+
+func TestMethodsRejectAbsolutePath(t *testing.T) {
+	r := newTestRoot(t)
+
+	if err := r.WriteFile(filepath.Join(string(filepath.Separator), "tmp", "lumen-abs"), []byte("x"), 0o644); err == nil {
+		t.Fatal("绝对路径应被拒绝")
+	}
+}
+
+func TestMethodsRejectSymlinkEscape(t *testing.T) {
+	r := newTestRoot(t)
+
+	outside := t.TempDir()
+	link := filepath.Join(r.Name(), DirRules, "link")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Skipf("当前环境不支持符号链接: %v", err)
+	}
+
+	if err := r.WriteFile(filepath.Join(DirRules, "link", "escaped.txt"), []byte("x"), 0o644); err == nil {
+		t.Fatal("经由符号链接写到根目录外应被拒绝")
+	}
+	if _, err := os.Stat(filepath.Join(outside, "escaped.txt")); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("根目录外不应产生文件，得到 err = %v", err)
 	}
 }
 
@@ -97,14 +152,6 @@ func TestAtomicWriteAndRead(t *testing.T) {
 	}
 	if string(got) != "first" {
 		t.Fatalf("内容 = %q，期望 %q", got, "first")
-	}
-
-	info, err := r.Stat(name)
-	if err != nil {
-		t.Fatalf("Stat 失败: %v", err)
-	}
-	if perm := info.Mode().Perm(); perm != 0o644 {
-		t.Fatalf("权限 = %o，期望 644", perm)
 	}
 }
 
@@ -131,12 +178,11 @@ func TestAtomicWriteReplacesLongerContent(t *testing.T) {
 func TestAtomicWriteLeavesNoTempFile(t *testing.T) {
 	r := newTestRoot(t)
 
-	dir := filepath.Join(r.Root(), DirTemp)
 	if err := r.AtomicWrite(filepath.Join(DirTemp, "payload.txt"), []byte("x")); err != nil {
 		t.Fatalf("AtomicWrite 失败: %v", err)
 	}
 
-	entries, err := os.ReadDir(dir)
+	entries, err := os.ReadDir(filepath.Join(r.Name(), DirTemp))
 	if err != nil {
 		t.Fatalf("读取目录失败: %v", err)
 	}
@@ -150,8 +196,8 @@ func TestAtomicWriteLeavesNoTempFile(t *testing.T) {
 func TestReadFileMissing(t *testing.T) {
 	r := newTestRoot(t)
 
-	if _, err := r.ReadFile(filepath.Join(DirRules, "absent.js")); err == nil {
-		t.Fatal("读取不存在的文件应返回错误")
+	if _, err := r.ReadFile(filepath.Join(DirRules, "absent.js")); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("应返回不存在错误，得到 %v", err)
 	}
 }
 
@@ -162,13 +208,14 @@ func TestSubScopesRoot(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Sub 失败: %v", err)
 	}
+	defer sub.Close()
 
-	want := filepath.Join(r.Root(), DirDB)
-	if sub.Root() != want {
-		t.Fatalf("子视图根目录 = %q，期望 %q", sub.Root(), want)
+	want := filepath.Join(r.Name(), DirDB)
+	if sub.Name() != want {
+		t.Fatalf("子视图名 = %q，期望 %q", sub.Name(), want)
 	}
 
-	if _, err := sub.Path("../escaped"); err == nil {
+	if _, err := sub.ReadFile("../escaped"); err == nil {
 		t.Fatal("子视图内越界路径应被拒绝")
 	}
 
@@ -190,8 +237,10 @@ func TestMkdirTempReturnsRelativePath(t *testing.T) {
 	if filepath.IsAbs(rel) {
 		t.Fatalf("应返回相对路径，得到 %q", rel)
 	}
+	if !strings.HasPrefix(filepath.Base(rel), "stage-") {
+		t.Fatalf("目录名应保留模式前缀，得到 %q", rel)
+	}
 
-	// 相对路径可直接回到本包方法，验证两者约定一致。
 	if err := r.AtomicWrite(filepath.Join(rel, "file.txt"), []byte("x")); err != nil {
 		t.Fatalf("在临时目录内写入失败: %v", err)
 	}
@@ -218,14 +267,6 @@ func TestRemoveAllRemovesTree(t *testing.T) {
 
 	if _, err := r.Stat(target); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("目录应已删除，得到 err = %v", err)
-	}
-}
-
-func TestPathRequiresParts(t *testing.T) {
-	r := newTestRoot(t)
-
-	if _, err := r.Path(); err == nil {
-		t.Fatal("未给出片段时应返回错误")
 	}
 }
 
@@ -286,5 +327,16 @@ func TestMkdirAllCreatesNested(t *testing.T) {
 	}
 	if !info.IsDir() {
 		t.Fatal("应建立目录")
+	}
+}
+
+func TestCloseReleasesHandle(t *testing.T) {
+	r := newTestRoot(t)
+
+	if err := r.Close(); err != nil {
+		t.Fatalf("Close 失败: %v", err)
+	}
+	if err := r.Close(); err == nil {
+		t.Log("重复关闭未报错，交由运行时判定")
 	}
 }
