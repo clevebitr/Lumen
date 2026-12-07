@@ -20,7 +20,7 @@ JSON 调用桥接，宿主侧以 JNI 加载内核动态库。
 - 仓库结构
 - 调用契约
 - 规则层
-- 网络层
+- 网络
 - 宿主接入
 - 构建矩阵
 - 与既有性能待办的对应
@@ -29,28 +29,39 @@ JSON 调用桥接，宿主侧以 JNI 加载内核动态库。
 ## 分层与依赖方向
 
 ```
-宿主（Compose UI、播放器、设置、缓存）
-  └─ bridge（JNI 薄壳，仅做字符串搬运）
-       └─ core（Go 内核：站点分派、会话、解析、缓存）
-            ├─ rules（TypeScript 站点脚本）
-            └─ net（TLS 指纹、Cookie、代理、条件请求）
+app（宿主外壳层，KMP）
+  └─ bind（c-shared 导出层，JNI 薄壳，仅此处启用 cgo）
+       ├─ core（Go 内核：站点分派、会话、解析、缓存）
+       │    ├─ rules（TypeScript 站点脚本）
+       │    └─ net（TLS 指纹、Cookie、代理、条件请求）
+       └─ shared（跨层基建：database、filesystem、log、crash）
 ```
 
 依赖单向向下。宿主不得直接依赖规则实现，规则不得直接持有网络栈，内核不得依赖任何 UI 概念。
+
+`shared` 位于依赖图最底层，判定标准是「只被引用、不引用他人」：它只提供持久化、文件、
+日志与崩溃兜底，不得出现站点、线路、剧集等内核业务概念，也不得反向依赖 `core`。
+`core` 与 `bind` 可同时引用 `shared`，二者之间仍保持单向。
+
 CatVod 的多运行时（dex / Python / QuickJS / Node 并存）不继承：本项目只保留脚本一种运行时，
 需要原生性能的站点以内核内置站点实现补充，而不是引入第二种插件格式。
 
 ## 仓库结构
 
 ```
-cmd/tvmux/        CLI 调试器，规则与内核的唯一日常验证入口
-core/site/        站点配置模型、分派表、ext 解析
-core/spider/      方法表定义与载荷结构体
-core/engine/js/   Sobek 运行时池、宿主 API 注入、脚本缓存
-core/net/         TLS 指纹客户端、Cookie 会话、条件请求缓存、代理与 DoH
-core/parse/       HTML、JSON、加解密工具
-rules/            TypeScript 站点脚本与 .d.ts 类型声明
-bind/             c-shared 导出层，仅此处启用 cgo
+app/                宿主外壳层（KMP）
+cmd/tvmux/          CLI 调试器，规则与内核的唯一日常验证入口
+core/site/          站点配置模型、分派表、ext 解析
+core/spider/        方法表定义与载荷结构体
+core/engine/js/     Sobek 运行时池、宿主 API 注入、脚本缓存
+core/net/           TLS 指纹客户端、Cookie 会话、条件请求缓存、代理与 DoH
+core/parse/         HTML、JSON、加解密工具
+rules/              TypeScript 站点脚本与 .d.ts 类型声明
+bind/               c-shared 导出层，仅此处启用 cgo
+shared/database/    站点配置与缓存的本地持久化
+shared/filesystem/  规则缓存与临时文件的路径约定与读写
+shared/log/         分级日志，内核与导出层共用
+shared/crash/       panic 捕获与错误降级
 ```
 
 ## 调用契约
@@ -104,7 +115,8 @@ bind/             c-shared 导出层，仅此处启用 cgo
 
 Android 与桌面均为 JVM，共用一份 `bridge` 实现：
 
-- Android：`liblumen.so` 随 APK 打包，JNI 调用；现有 `ISpider` 接口保留为宿主侧门面，
+- 爬虫接入：默认不跟随仓库分发。使用私有仓库或自行实现爬虫通过catvod类似物（json）接入加载。
+- Android：so库，JNI 调用；现有 `ISpider` 接口保留为宿主侧门面，
   实现类改为转发到内核，接口版本以 `LumenVersion` 判定；
 - 桌面：同一动态库，经 JNI 或 JDK 22 的 FFM API 调用，二者择一，接口层不变。
 
