@@ -230,6 +230,11 @@ func (r *Root) RemoveAll(name string) error {
 	return nil
 }
 
+// SyncDir 落盘目录项，Windows 上为空操作。
+func (r *Root) SyncDir(name string) error {
+	return r.syncDir(name)
+}
+
 // ReadDir 返回目录项，按文件名升序排列。
 func (r *Root) ReadDir(name string) ([]fs.DirEntry, error) {
 	f, err := r.root.Open(name)
