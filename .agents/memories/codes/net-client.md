@@ -46,3 +46,20 @@
 避免 fhttp 类型扩散到内核与 `bind` 层。
 
 遗留：新增客户端能力（上传、WebSocket、HTTP/3）时，仍需在 `core/net` 内做一次类型收敛。
+
+## Cookie 持久化的作用域与时机
+
+现象：进程重启后站点登录态丢失；若把带端口的域名原样写回，恢复阶段 Cookie 会被容器静默拒绝。
+
+根因：其一，`tls-client` 的容器只在内存，进程退出即清空；其二，host-only Cookie 的归属主机
+不带端口，而请求地址的 Host 含端口，直接回填 `Domain` 会让标准库容器判为非法域并丢弃。
+
+证据：`core/net/cookie.go` 的 `snapshotLocked` 以 `hostOnlyHost` 去掉端口并记录 `HostOnly`
+标记，`loadLocked` 仅在非 host-only 时回填 `Domain`；测试 `TestCookiePersistsAcrossClients`
+与 `TestCookieScopeIsolation` 固定行为。
+
+处置：按 `Options.Scope` 分作用域存储，一个作用域一条 JSON 记录，落在 `database` 的 `cookie` 桶；
+只在 `SetCookies` 时快照落库，读取不写库。未提供 `Scope` 或 `Store` 时退回纯内存容器。
+
+遗留：过期 Cookie 由标准库在读取时判定，但不会从库里删除，长期运行会积累失效记录；
+跨设备导入与加密存储均未实现。

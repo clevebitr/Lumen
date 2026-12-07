@@ -28,6 +28,8 @@ type Options struct {
 	Proxy      string
 	Follow     bool
 	ForceHTTP1 bool
+	Scope      string
+	Store      CookieStore
 }
 
 // Request 描述一次出站请求。
@@ -64,9 +66,18 @@ func NewClient(opts Options) (*Client, error) {
 
 	// Cookie 容器须显式传入，缺省时 Set-Cookie 会被静默丢弃。
 	// agents see: .agents/memories/codes/net-client.md#Cookie 容器需显式启用
+	var jar fhttp.CookieJar = tls_client.NewCookieJar()
+	if opts.Store != nil && opts.Scope != "" {
+		persisted, err := newPersistJar(opts.Scope, opts.Store)
+		if err != nil {
+			return nil, fmt.Errorf("netc: 建立 Cookie 容器失败: %w", err)
+		}
+		jar = persisted
+	}
+
 	options := []tls_client.HttpClientOption{
 		tls_client.WithClientProfile(profile),
-		tls_client.WithCookieJar(tls_client.NewCookieJar()),
+		tls_client.WithCookieJar(jar),
 		tls_client.WithDialer(net.Dialer{Timeout: opts.Timeout, KeepAlive: 30 * time.Second}),
 	}
 	if !opts.Follow {
