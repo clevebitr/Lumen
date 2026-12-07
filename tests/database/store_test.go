@@ -299,3 +299,43 @@ func TestGetReturnsCopy(t *testing.T) {
 		t.Fatalf("修改返回值不应影响存储，得到 %q", second)
 	}
 }
+
+func TestKeysReturnsSortedKeys(t *testing.T) {
+	store, _ := newStore(t, database.Options{})
+
+	for _, key := range []string{"c", "a", "b"} {
+		if err := store.Put("cookie", key, []byte("x"), 0); err != nil {
+			t.Fatalf("Put 失败: %v", err)
+		}
+	}
+
+	keys, err := store.Keys("cookie")
+	if err != nil {
+		t.Fatalf("Keys 失败: %v", err)
+	}
+	if len(keys) != 3 {
+		t.Fatalf("键数 = %d，期望 3", len(keys))
+	}
+
+	sorted := true
+	for i := 1; i < len(keys); i++ {
+		if keys[i-1] > keys[i] {
+			sorted = false
+		}
+	}
+	if !sorted {
+		t.Fatalf("bbolt 遍历应按字节序，得到 %v", keys)
+	}
+}
+
+func TestKeysEmptyBucket(t *testing.T) {
+	store, _ := newStore(t, database.Options{})
+
+	keys, err := store.Keys("absent")
+	if err != nil {
+		t.Fatalf("Keys 不应报错: %v", err)
+	}
+	if len(keys) != 0 {
+		t.Fatalf("应为空，得到 %v", keys)
+	}
+}

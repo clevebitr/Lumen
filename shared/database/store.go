@@ -208,6 +208,29 @@ func (s *Store) touch(bucket, key string) {
 	})
 }
 
+// Keys 返回桶内全部键，桶不存在时为空。
+func (s *Store) Keys(bucket string) ([]string, error) {
+	var keys []string
+
+	err := s.db.View(func(tx *bolt.Tx) error {
+		target := tx.Bucket([]byte(bucket))
+		if target == nil {
+			return nil
+		}
+
+		return target.ForEach(func(key, _ []byte) error {
+			keys = append(keys, string(key))
+
+			return nil
+		})
+	})
+	if err != nil {
+		return nil, fmt.Errorf("database: 列举 %q 失败: %w", bucket, err)
+	}
+
+	return keys, nil
+}
+
 // normalize 补齐未设置的选项。
 func normalize(opts Options) Options {
 	if opts.MaxSize <= 0 {

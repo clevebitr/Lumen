@@ -193,3 +193,94 @@ func TestPersistedCookieSurvivesExpiryField(t *testing.T) {
 		t.Fatalf("过期时间未保留: %+v", got)
 	}
 }
+
+func TestExpiredCookiesDroppedOnSave(t *testing.T) {
+	store := newCookieStore(t)
+
+	past := time.Now().Add(-time.Hour)
+	cookies := []netc.Cookie{
+		{Name: "dead", Value: "x", Domain: "example.com", Path: "/", Expires: past},
+		{Name: "alive", Value: "y", Domain: "example.com", Path: "/", Expires: time.Now().Add(time.Hour)},
+		{Name: "session", Value: "z", Domain: "example.com", Path: "/"},
+	}
+	if err := store.Save("site:a", cookies); err != nil {
+		t.Fatalf("Save 失败: %v", err)
+	}
+
+	got, err := store.Load("site:a")
+	if err != nil {
+		t.Fatalf("Load 失败: %v", err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("应保留 2 条，得到 %+v", got)
+	}
+	for _, item := range got {
+		if item.Name == "dead" {
+			t.Fatal("过期项不应落盘")
+		}
+	}
+}
+
+func TestCookieStoreDeleteScope(t *testing.T) {
+	store := newCookieStore(t)
+
+	if err := store.Save("site:a", []netc.Cookie{{Name: "sid", Value: "1", Domain: "example.com", Path: "/"}}); err != nil {
+		t.Fatalf("Save 失败: %v", err)
+	}
+	if err := store.Delete("site:a"); err != nil {
+		t.Fatalf("Delete 失败: %v", err)
+	}
+
+	got, err := store.Load("site:a")
+	if err != nil {
+		t.Fatalf("Load 失败: %v", err)
+	}
+	if len(got) != 0 {
+		t.Fatalf("作用域删除后应为空，得到 %+v", got)
+	}
+}
+
+func TestCookieStoreListScopes(t *testing.T) {
+	store := newCookieStore(t)
+
+	if err := store.Save("site:a", []netc.Cookie{
+		{Name: "sid", Value: "1", Domain: "example.com", Path: "/"},
+		{Name: "lang", Value: "zh", Domain: "example.com", Path: "/"},
+	}); err != nil {
+		t.Fatalf("Save 失败: %v", err)
+	}
+	if err := store.Save("site:b", []netc.Cookie{{Name: "sid", Value: "2", Domain: "other.com", Path: "/"}}); err != nil {
+		t.Fatalf("Save 失败: %v", err)
+	}
+
+	scopes, err := store.List()
+	if err != nil {
+		t.Fatalf("List 失败: %v", err)
+	}
+	if len(scopes) != 2 {
+		t.Fatalf("作用域数 = %d，期望 2: %+v", len(scopes), scopes)
+	}
+
+	counts := map[string]int{}
+	for _, scope := range scopes {
+		counts[scope.Name] = scope.Count
+		if scope.Updated.IsZero() {
+			t.Fatalf("作用域 %q 缺少更新时间", scope.Name)
+		}
+	}
+	if counts["site:a"] != 2 || counts["site:b"] != 1 {
+		t.Fatalf("数量不符: %+v", counts)
+	}
+}
+
+func TestCookieStoreListEmpty(t *testing.T) {
+	store := newCookieStore(t)
+
+	scopes, err := store.List()
+	if err != nil {
+		t.Fatalf("List 失败: %v", err)
+	}
+	if len(scopes) != 0 {
+		t.Fatalf("空存储应返回空列表，得到 %+v", scopes)
+	}
+}

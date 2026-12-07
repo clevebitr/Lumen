@@ -33,10 +33,25 @@ type Cookie struct {
 	HostOnly bool      `json:"host_only"`
 }
 
+// Scope 描述一个作用域的 Cookie 概况。
+type Scope struct {
+	Name    string
+	Count   int
+	Updated time.Time
+}
+
 // CookieStore 持久化站点 Cookie。
 type CookieStore interface {
 	Load(scope string) ([]Cookie, error)
 	Save(scope string, cookies []Cookie) error
+	Delete(scope string) error
+	List() ([]Scope, error)
+}
+
+// cookieFile 为单个作用域的落盘结构。
+type cookieFile struct {
+	Updated time.Time `json:"updated"`
+	Cookies []Cookie  `json:"cookies"`
 }
 
 // DatabaseStore 以本地键值库持久化 Cookie，一个作用域一条记录。
@@ -53,29 +68,64 @@ func NewDatabaseStore(store *database.Store) (*DatabaseStore, error) {
 	return &DatabaseStore{store: store}, nil
 }
 
-// Load 读取作用域下的 Cookie，无记录时返回空。
+// Load 读取作用域下的有效 Cookie，无记录时返回空。
 func (s *DatabaseStore) Load(scope string) ([]Cookie, error) {
 	data, err := s.store.Get(cookieBucket, scope)
 	if err != nil {
 		return nil, nil
 	}
 
-	var cookies []Cookie
-	if err := decodeCookies(data, &cookies); err != nil {
+	var record cookieFile
+	if err := decodeCookies(data, &record); err != nil {
 		return nil, err
 	}
 
-	return cookies, nil
+	return liveCookies(record.Cookies, time.Now()), nil
 }
 
-// Save 覆盖写入作用域下的 Cookie。
+// Save 覆盖写入作用域下的 Cookie，过期项不落盘。
 func (s *DatabaseStore) Save(scope string, cookies []Cookie) error {
-	data, err := encodeCookies(cookies)
+	now := time.Now()
+	data, err := encodeCookies(cookieFile{Updated: now.UTC(), Cookies: liveCookies(cookies, now)})
 	if err != nil {
 		return err
 	}
 
 	return s.store.Put(cookieBucket, scope, data, 0)
+}
+
+// Delete 删除作用域下的全部 Cookie。
+func (s *DatabaseStore) Delete(scope string) error {
+	return s.store.Delete(cookieBucket, scope)
+}
+
+// List 返回全部作用域及其 Cookie 数量。
+func (s *DatabaseStore) List() ([]Scope, error) {
+	keys, err := s.store.Keys(cookieBucket)
+	if err != nil {
+		return nil, err
+	}
+
+	out := make([]Scope, 0, len(keys))
+	for _, key := range keys {
+		data, err := s.store.Get(cookieBucket, key)
+		if err != nil {
+			continue
+		}
+
+		var record cookieFile
+		if err := decodeCookies(data, &record); err != nil {
+			continue
+		}
+
+		out = append(out, Scope{
+			Name:    key,
+			Count:   len(liveCookies(record.Cookies, time.Now())),
+			Updated: record.Updated,
+		})
+	}
+
+	return out, nil
 }
 
 // persistJar 包装标准库容器，变更后按作用域落库。
@@ -142,7 +192,7 @@ func (j *persistJar) loadLocked() {
 	}
 
 	grouped := make(map[string][]*http.Cookie)
-	for _, item := range stored {
+	for _, item := range liveCookies(stored, time.Now()) {
 		host := item.Domain
 		if host == "" {
 			continue
@@ -229,13 +279,26 @@ func hostOnlyHost(host string) string {
 	return host
 }
 
+// liveCookies 过滤掉已过期的记录。
+func liveCookies(cookies []Cookie, now time.Time) []Cookie {
+	out := make([]Cookie, 0, len(cookies))
+	for _, item := range cookies {
+		if !item.Expires.IsZero() && !now.Before(item.Expires) {
+			continue
+		}
+		out = append(out, item)
+	}
+
+	return out
+}
+
 // encodeCookies 将记录序列化为 JSON。
-func encodeCookies(cookies []Cookie) ([]byte, error) {
-	return json.Marshal(cookies)
+func encodeCookies(record cookieFile) ([]byte, error) {
+	return json.Marshal(record)
 }
 
 // decodeCookies 从 JSON 还原记录。
-func decodeCookies(data []byte, out *[]Cookie) error {
+func decodeCookies(data []byte, out *cookieFile) error {
 	return json.Unmarshal(data, out)
 }
 
