@@ -19,10 +19,11 @@ const (
 	DirTemp  = "tmp"
 	DirLog   = "log"
 	DirDB    = "db"
+	DirFiles = "files"
 )
 
 // layout 为 New 时预先建立的子目录。
-var layout = []string{DirRules, DirTemp, DirLog, DirDB}
+var layout = []string{DirRules, DirTemp, DirLog, DirDB, DirFiles}
 
 // Root 为受限的目录访问视图，方法不越出根目录。
 type Root struct {
