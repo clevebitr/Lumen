@@ -76,6 +76,46 @@ func (l *Logger) Slog() *slog.Logger {
 	return l.slog
 }
 
+// Enabled 报告该级别是否会被记录。
+func (l *Logger) Enabled(level slog.Level) bool {
+	return l.slog.Enabled(context.Background(), level)
+}
+
+// Debug 记录 Debug 级日志。
+func (l *Logger) Debug(msg string, args ...any) {
+	l.slog.Debug(msg, args...)
+}
+
+// Info 记录 Info 级日志。
+func (l *Logger) Info(msg string, args ...any) {
+	l.slog.Info(msg, args...)
+}
+
+// Warn 记录 Warn 级日志。
+func (l *Logger) Warn(msg string, args ...any) {
+	l.slog.Warn(msg, args...)
+}
+
+// Error 记录 Error 级日志。
+func (l *Logger) Error(msg string, args ...any) {
+	l.slog.Error(msg, args...)
+}
+
+// Log 按给定级别记录。
+func (l *Logger) Log(level slog.Level, msg string, args ...any) {
+	l.slog.Log(context.Background(), level, msg, args...)
+}
+
+// With 返回附加固定属性的子 logger，共用写入目标。
+func (l *Logger) With(args ...any) *Logger {
+	return &Logger{slog: l.slog.With(args...), file: l.file}
+}
+
+// WithGroup 返回按组归集属性的子 logger，共用写入目标。
+func (l *Logger) WithGroup(name string) *Logger {
+	return &Logger{slog: l.slog.WithGroup(name), file: l.file}
+}
+
 // Close 关闭日志文件并停止后续写入。
 func (l *Logger) Close() error {
 	return l.file.Close()

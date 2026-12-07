@@ -188,3 +188,69 @@ func TestMissingFileDirectoryIsCreated(t *testing.T) {
 		t.Fatal("日志未写入")
 	}
 }
+
+func TestLevelMethodsWriteExpectedLevel(t *testing.T) {
+	l, root := newTestLogger(t, Options{})
+
+	l.Debug("调试")
+	l.Info("信息")
+	l.Warn("警告")
+	l.Error("错误")
+	l.Log(slog.LevelError+4, "致命")
+
+	lines := strings.Split(strings.TrimRight(readLog(t, root), "\n"), "\n")
+	if len(lines) != 4 {
+		t.Fatalf("应有 4 行（Debug 被过滤），得到 %d 行: %v", len(lines), lines)
+	}
+
+	want := []string{"INFO", "WARN", "ERROR", "ERROR+4"}
+	for i, line := range lines {
+		var entry struct {
+			Level string `json:"level"`
+			Msg   string `json:"msg"`
+		}
+		if err := json.Unmarshal([]byte(line), &entry); err != nil {
+			t.Fatalf("第 %d 行非法 JSON: %v", i, err)
+		}
+		if entry.Level != want[i] {
+			t.Fatalf("第 %d 行级别 = %q，期望 %q", i, entry.Level, want[i])
+		}
+	}
+}
+
+func TestWithDerivesChildSharingFile(t *testing.T) {
+	l, root := newTestLogger(t, Options{})
+
+	child := l.With("site", "a")
+	child.Warn("子 logger")
+	l.Info("父 logger")
+
+	content := readLog(t, root)
+	if !strings.Contains(content, `"site":"a"`) {
+		t.Fatalf("子 logger 属性未写入: %q", content)
+	}
+	if !strings.Contains(content, "父 logger") {
+		t.Fatalf("父子 logger 应共用同一文件: %q", content)
+	}
+}
+
+func TestWithGroupNestsAttrs(t *testing.T) {
+	l, root := newTestLogger(t, Options{})
+
+	l.WithGroup("net").Info("分组", "host", "example")
+
+	if !strings.Contains(readLog(t, root), `"net":{"host":"example"}`) {
+		t.Fatalf("分组属性不符: %q", readLog(t, root))
+	}
+}
+
+func TestEnabledReflectsLevel(t *testing.T) {
+	l, _ := newTestLogger(t, Options{Level: slog.LevelWarn})
+
+	if l.Enabled(slog.LevelInfo) {
+		t.Fatal("Info 低于配置级别，Enabled 应为 false")
+	}
+	if !l.Enabled(slog.LevelError) {
+		t.Fatal("Error 应可达")
+	}
+}

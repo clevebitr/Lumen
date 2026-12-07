@@ -43,3 +43,18 @@
 按目标设置不同级别时出现回归。
 
 遗留：新增目标类型时须保持 `Enabled` 与 `Handle` 的语义成对。
+
+## 子 logger 共享写入目标
+
+现象：对 `With` 派生的子 logger 调用 `Close`，父 logger 的后续记录会重新打开文件，而不是静默丢弃。
+
+根因：子 logger 复制的是同一个 `*rotatingWriter` 指针，`Close` 作用于共享目标；
+`rotatingWriter.Write` 在句柄为 nil 时重新打开，故关闭不是终止状态。
+
+证据：`shared/log/logger.go` 中 `With` 与 `WithGroup` 构造新 `Logger` 时直接复制 `file` 字段；
+`shared/log/rotate.go` 中 `close` 仅置空句柄，`Write` 遇空句柄先 `open`。
+
+处置：`Close` 视作关闭整份日志，由持有者在退出路径调用一次，子 logger 不承担生命周期。
+该约定不写入代码注释，改由此处记录。
+
+遗留：若日后需要独立生命周期的子 logger，须为 `rotatingWriter` 引入引用计数，否则无法区分最后一个使用者。
