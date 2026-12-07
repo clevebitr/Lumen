@@ -36,9 +36,13 @@
 | `search` | `{keyword, quick, page}` | `{list}` | `searchContent(...)` |
 | `play` | `{flag, id, vipFlags}` | `{parse, jx, url, header, subtitle?}` | `playerContent(...)` |
 | `proxy` | `{params}` | `{url, header}` 或 `{body, contentType, status}` | `proxy(params)` |
+| `live` | `{url}` | `{content}` | `liveContent(url)` |
 | `destroy` | `{}` | `null` | — |
 
 `home` 与 `homeVideo` 分开，是为了让宿主首页先渲染分类、再补推荐位，避免一次调用阻塞首屏。
+
+`live` 的出参是单个 `content` 字符串：CatVod 的 `liveContent` 返回的就是文本，可能是分组 JSON、
+TXT 或 M3U 原文，由宿主的直播解析器判断格式。内核不解释内容，只做透传。
 
 ### 载荷与返回
 
@@ -132,7 +136,7 @@
 
 ## 待定项
 
-- 直播：`liveContent` 是否纳入本契约，或另立播放源模型；
+- 直播的返回形态：`live` 目前原样透传文本（分组 JSON、TXT 或 M3U），是否需要额外的结构化出参；
 - 规则热更新：脚本版本、灰度与回滚的归属；
 - `ext` 为远程地址时的失效策略：缓存 TTL 与手动刷新入口；
 - 列表字段裁剪：是否需要白名单配置，避免站点特有的扩展字段被内核丢弃后无法取用。
