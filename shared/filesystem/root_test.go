@@ -340,3 +340,21 @@ func TestCloseReleasesHandle(t *testing.T) {
 		t.Log("重复关闭未报错，交由运行时判定")
 	}
 }
+
+func TestRenameWithinRoot(t *testing.T) {
+	r := newTestRoot(t)
+
+	if err := r.AtomicWrite(filepath.Join(DirTemp, "a.txt"), []byte("x")); err != nil {
+		t.Fatalf("AtomicWrite 失败: %v", err)
+	}
+	if err := r.Rename(filepath.Join(DirTemp, "a.txt"), filepath.Join(DirTemp, "b.txt")); err != nil {
+		t.Fatalf("Rename 失败: %v", err)
+	}
+
+	if _, err := r.Stat(filepath.Join(DirTemp, "b.txt")); err != nil {
+		t.Fatalf("新路径应存在: %v", err)
+	}
+	if err := r.Rename(filepath.Join(DirTemp, "b.txt"), "../escaped.txt"); err == nil {
+		t.Fatal("越界重命名应被拒绝")
+	}
+}

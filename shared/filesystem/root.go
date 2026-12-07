@@ -229,6 +229,15 @@ func (r *Root) RemoveAll(name string) error {
 	return nil
 }
 
+// Rename 重命名路径，新旧路径均须位于根目录内。
+func (r *Root) Rename(oldname, newname string) error {
+	if err := r.root.Rename(oldname, newname); err != nil {
+		return fmt.Errorf("filesystem: 重命名 %q 失败: %w", oldname, err)
+	}
+
+	return nil
+}
+
 // Stat 返回路径的文件信息。
 func (r *Root) Stat(name string) (fs.FileInfo, error) {
 	info, err := r.root.Stat(name)
