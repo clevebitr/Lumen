@@ -58,6 +58,7 @@ core/spider/        方法表定义与载荷结构体
 core/engine/js/     Sobek 运行时池、宿主 API 注入、脚本缓存
 core/net/           TLS 指纹客户端、Cookie 会话、条件请求缓存、代理与 DoH
 core/parse/         HTML、JSON、加解密工具
+core/proxy/         本地反代：回环监听、请求头注入、跨域应答
 rules/              TypeScript 站点脚本与 .d.ts 类型声明
 bind/               c-shared 导出层，仅此处启用 cgo
 shared/database/    bbolt 缓存存储与 JSON 配置快照
